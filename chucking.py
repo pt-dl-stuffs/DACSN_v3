@@ -40,5 +40,31 @@ class TokenCounter:
             byte_pos += len(char.encode("utf-8"))
             char_to_byte[byte_pos] = char_index
         
-        byte_to_char = {v: k for k, v in char_to_byte.items()}
-        boundaries: list[tuple[int, int]] = [(0, 0)]
+        byte_to_char = {v: k for k, v in char_to_byte.items()} 
+        # note: v = byte_value, k = char_index
+        boundaries = [(0, 0)]
+        token_byte_pos = 0
+        for token_index, token_id in enumerate(token_ids, start=1):
+            token_byte_pos += len(self.encoding.decode_single_token_bytes(token_id))
+            if token_byte_pos in byte_to_char:
+                boundaries.append((token_index, byte_to_char[token_byte_pos]))
+        
+        
+        # Note: token count may not match character count if the last token is a partial token, so we need to ensure the last boundary matches the end of the text
+        if boundaries[-1][1] != len(text):
+            boundaries.append((len(token_ids), len(text)))
+        else:
+            boundaries[-1] = (len(token_ids), len(text))
+        return boundaries
+    
+    def largest_prefix_end(self, text: str, token_limit: int) -> str:
+        # -> largest_prefix_ending_within_token_limit
+        if not text or token_limit <= 0:
+            return ""
+        
+        boundaries = self.token_boundaries(text)
+        for i in range(len(boundaries) - 1, -1, -1):
+            token_count, char_index = boundaries[i]
+            if token_count <= token_limit:
+                return text[:char_index]
+        return ""
