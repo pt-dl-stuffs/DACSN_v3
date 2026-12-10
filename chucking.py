@@ -165,3 +165,6 @@ def fixed_size_chunking(source: str, token_limit: int, overlap: int, counter: To
         if next_start <= start or next_start >= end:
             next_start = end  # Ensure we always make progress
         start = next_start
+    
+    validate_chunks(source, chunks, token_limit, allow_overlap=True, counter=counter)
+    return chunks
