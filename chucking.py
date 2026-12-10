@@ -60,11 +60,20 @@ class TokenCounter:
     def largest_prefix_end(self, text: str, token_limit: int) -> str:
         # -> largest_prefix_ending_within_token_limit
         if not text or token_limit <= 0:
-            return ""
+            return 0
         
         boundaries = self.token_boundaries(text)
-        for i in range(len(boundaries) - 1, -1, -1):
-            token_count, char_index = boundaries[i]
+        candinates = [char_end for token_count, char_end in boundaries if token_count <= token_limit]
+        
+        # NOTE: The largest token-boundary candidate is normally the answer
+        #       Check the actual independently-tokenized substring and step backward if a boundary changes BPE (Byte Pair Encoding) tokenization
+        for char_end in reversed(candinates):
+            if self.get_count(text[:char_end]) <= token_limit:
+                return char_end
+        
+        # NOTE: If no candidate is valid, return the largest boundary that is less than or equal to the token limit
+        for char_end in range(len(boundaries) - 1, -1, -1):
+            token_count, char_index = boundaries[char_end]
             if token_count <= token_limit:
                 return text[:char_index]
         return ""
