@@ -50,7 +50,7 @@ class TokenCounter:
                 boundaries.append((token_index, byte_to_char[token_byte_pos]))
         
         
-        # Note: token count may not match character count if the last token is a partial token, so we need to ensure the last boundary matches the end of the text
+        # NOTE: token count may not match character count if the last token is a partial token, so we need to ensure the last boundary matches the end of the text
         if boundaries[-1][1] != len(text):
             boundaries.append((len(token_ids), len(text)))
         else:
@@ -72,8 +72,8 @@ class TokenCounter:
                 return char_end
         
         # NOTE: If no candidate is valid, return the largest boundary that is less than or equal to the token limit
-        for char_end in range(len(boundaries) - 1, -1, -1):
-            token_count, char_index = boundaries[char_end]
-            if token_count <= token_limit:
-                return text[:char_index]
-        return ""
+        for char_end in range(1, len(text) + 1):
+            if self.get_count(text[:char_end]) > token_limit:
+                return char_end
+        raise ValueError("Không thể tạo chunk trong giới hạn token đã đặt!!")
+
