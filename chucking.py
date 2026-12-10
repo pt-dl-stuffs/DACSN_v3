@@ -1,5 +1,8 @@
 
 
+from dataclasses import dataclass
+
+
 class TokenCounter:
     def __init__(self, prefer_tiktoken: bool = True):
         self.encoding = None
@@ -77,3 +80,14 @@ class TokenCounter:
                 return char_end
         raise ValueError("Không thể tạo chunk trong giới hạn token đã đặt!!")
 
+@dataclass(forzen=True)
+class Chunk:
+    text: str
+    token_count: int
+    chunk_id: str
+    method: str
+    start: int  # Dùng inclusive for start
+    end: int    # và exclusive for end
+                # Thuật ngữ	 |   Ý nghĩa
+                # Inclusive	 |   Có bao gồm vị trí đó
+                # Exclusive	 |   Không bao gồm vị trí đó
