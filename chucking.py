@@ -101,3 +101,67 @@ def _new_chunk(source_text: str, start: int, end: int, method: str, counter: Tok
         start=start,
         end=end
     )
+    
+def split_range(source: str,start: int, end: int, token_limit: int, counter: TokenCounter = None) -> list[tuple[int, int]]:
+    # -> split_range_to_fit
+    # NOTE: Split a range [start, end) into chunks of size `size` with optional `overlap`.
+    # returns a list of (chunk_start, chunk_end) tuples
+    ranges: list[tuple[int, int]] = []
+    position = start
+    while position < end:
+        remaining_text = source[position:end]
+        relative_end = counter.largest_prefix_end(remaining_text, token_limit)
+        if relative_end <= 0:
+            raise RuntimeError(f"Không thể tạo chunk trong giới hạn token đã đặt!!")
+        next_position = position + relative_end
+        ranges.append((position, next_position))
+        position = next_position
+    return ranges
+
+def fixed_size_chunking(source: str, token_limit: int, overlap: int, counter: TokenCounter) -> list[Chunk]:
+    # -> fixed_size_chunking_with_overlap
+    # NOTE: Split a string into chunks of size `size` with optional `overlap`.
+    # returns a list of Chunk objects
+    if token_limit <= 0:
+        raise ValueError(f"Giới hạn token phải lớn hơn 0, nhưng nhận được {token_limit}")
+    if overlap < 0 or overlap >= token_limit:
+        raise ValueError(f"Overlap phải >= 0 và < giới hạn token, nhưng nhận được {overlap}")
+    if not source:
+        return []
+    
+    chunks: list[Chunk] = []
+    start = 0
+    index = 0
+    # NOTE: The main loop continues until the start index reaches the end of the source string
+    while start < len(source):
+        relative_end = counter.largest_prefix_end(source[start:], token_limit)
+        end = start + relative_end
+        chunks.append(_new_chunk(source, start, end, "fixed_size", counter, index))
+        index += 1
+        if end >= len(source):
+            break
+        if overlap == 0:
+            start = end
+            continue
+        
+        # NOTE: Find a safe character boundary approximately 'overlap' tokens before chunk end
+        current_piece = source[start:end]
+        boundaries = counter.token_boundaries(current_piece)
+        total_tokens = counter.get_count(current_piece)
+        target_token_count = max(0, total_tokens - overlap)
+        # NOTE: Find the largest boundary that is less than or equal to the target token count
+        possible = [(token_index, char_offset) for token_index, char_offset in boundaries
+                    if 0 < char_offset < len(current_piece) 
+                    and token_index <= target_token_count]
+        
+        if possible:
+            # NOTE: Pick the largest boundary that is less than or equal to the target token count
+            _, overlap_start_relative = possible[-1]
+            # NOTE: Move start to the overlap position relative to the current chunk
+            next_start = start + overlap_start_relative
+        else:
+            next_start = end  # No valid overlap found, move to the end of the current chunk
+            
+        if next_start <= start or next_start >= end:
+            next_start = end  # Ensure we always make progress
+        start = next_start
