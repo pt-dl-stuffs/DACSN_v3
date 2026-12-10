@@ -86,8 +86,18 @@ class Chunk:
     token_count: int
     chunk_id: str
     method: str
-    start: int  # Dùng inclusive for start
-    end: int    # và exclusive for end
-                # Thuật ngữ	 |   Ý nghĩa
-                # Inclusive	 |   Có bao gồm vị trí đó
-                # Exclusive	 |   Không bao gồm vị trí đó
+    start: int  # Dùng inclusive(-> Có bao gồm vị trí đó) for start
+    end: int    # và exclusive( -> Không bao gồm vị trí đó) for end
+
+def _new_chunk(source_text: str, start: int, end: int, method: str, counter: TokenCounter, index: int) -> Chunk:
+    if not (0 <= start < end <= len(source_text)):
+        raise ValueError(f"Khoảng chunk không hợp lệ: start={start}, end={end}")
+    piece = source_text[start:end]
+    return Chunk(
+        text=piece,
+        token_count=counter.get_count(piece),
+        chunk_id=f"{method}_{index:04d}",
+        method=method,
+        start=start,
+        end=end
+    )
