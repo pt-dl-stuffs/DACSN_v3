@@ -1,5 +1,6 @@
 
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import re
 
@@ -187,7 +188,7 @@ def sentence_spans(source: str) -> list[tuple[int, int]]:
     return spans or [(0, len(source))]
 
 def _pack_atomic_spans(source: str, atomic_spans: list[tuple[int, int]], token_limit: int, counter: TokenCounter, method: str) -> list[Chunk]:
-    
+    # NOTE: Greedily merge adjacent spans without crossing max_tokens
     if not atomic_spans:
         return []
     chunks: list[Chunk] = []
@@ -195,7 +196,7 @@ def _pack_atomic_spans(source: str, atomic_spans: list[tuple[int, int]], token_l
     index = 1
     
     for span_start, span_end in atomic_spans[1:]:
-        if span_start < current_end:
+        if span_start != current_end:
             raise AssertionError(f"Các đoạn nguyên tử không liên tiếp; có thể bị mất văn bản \nAtomic spans overlap: current_end={current_end}, next_start={span_start}")
         if counter.get_count(source[current_start:span_end]) <= token_limit:
             current_end = span_end
@@ -207,8 +208,95 @@ def _pack_atomic_spans(source: str, atomic_spans: list[tuple[int, int]], token_l
     validate_chunks(source, chunks, token_limit, allow_overlap=False, counter=counter)
     return chunks
 
+def sentence_chunking(source: str, token_limit: int, counter: TokenCounter) -> list[Chunk]:
+    # NOTE: Keep sentence boundaries when possible, but split sentences if they exceed the token limit
+    if token_limit <= 0:
+        raise ValueError(f"Giới hạn token phải lớn hơn 0, nhưng nhận được {token_limit}")
+    if not source:
+        return []
+    
+    atomic: list[tuple[int, int]] = []
+    for start, end in sentence_spans(source):
+        if counter.get_count(source[start:end]) <= token_limit:
+            atomic.append((start, end))
+        else:
+            # NOTE: Split the sentence into smaller chunks if it exceeds the token limit
+            atomic.extend(split_range(source, start, end, token_limit, counter))
+    return _pack_atomic_spans(source, atomic, token_limit, counter, "sentence")
 
 
+def split_preserving_separators(source: str, start: int, end: int, separators: str) -> list[tuple[int, int]]:
+    # NOTE: Split a range after each separator occurrence, keeping separator in the left part
+    if not separators:
+        return []
+    segment = source[start:end]
+    matches = list(re.finditer(f"[{re.escape(separators)}]", segment))
+    if not matches:
+        return []
+    spans: list[tuple[int, int]] = []
+    current = start
+    for match in matches:
+        boudary = start + match.end()
+        if boudary > current:
+            spans.append((current, boudary))
+            current = boudary
+    if current < end:
+        spans.append((current, end))
+    return spans if len(spans) > 1 else []
+
+
+def recursive_atomic_spans(source: str,start: int, end: int, separators: str,level: int, token_limit: int, counter: TokenCounter) -> list[tuple[int, int]]:
+    # NOTE: Recursively split a string into large spans using paragraph -> line -> sentence -> word separators
+    if start >= end:
+        return []
+    if counter.get_count(source[start:end]) <= token_limit:
+        return [(start, end)]
+    if level >= len(separators):
+        return split_range(source, start, end, token_limit, counter)
+    
+    parts = split_preserving_separators(source, start, end, separators[level])
+    if not parts:
+        return recursive_atomic_spans(source, start, end, separators, level + 1, token_limit, counter)
+    
+    result: list[tuple[int, int]] = []
+    for part_start, part_end in parts:
+        result.extend(recursive_atomic_spans(source, part_start, part_end, separators, level + 1, token_limit, counter))
+    return result
+
+
+def recursive_chunking(source: str, token_limit: int, counter: TokenCounter) -> list[Chunk]:
+    # NOTE: Recursively split with a hard token limit, using a hierarchy of separators (paragraphs, lines, sentences, words) and falling back to fixed-size chunking if necessary
+    if token_limit <= 0:
+        raise ValueError(f"Giới hạn token phải lớn hơn 0, nhưng nhận được {token_limit}")
+    if not source:
+        return []
+    
+    separators = ["\n\n", "\n", ". ", "? ", "! ", "。", "！", "？", "; ", ": ", " "]  # Define the hierarchy of separators for recursive splitting
+    atomic = recursive_atomic_spans(source, 0, len(source), separators, 0, token_limit, counter)
+    return _pack_atomic_spans(source, atomic, token_limit, counter, "recursive")
+
+
+def reconstruct_from_chunks(source: str, chunks: Sequence[Chunk]) -> str:
+    # NOTE: Reconstruct the original string from a list of chunks, 
+    #       ensuring that the chunks are consistent with the source text
+    #       by removing any overlap!
+    # NOTE: This function is useful for validating that the chunking process has not lost or altered any text from the original source.
+    if not chunks:
+        return "" if not source else ""
+    
+    ordered_chunks = sorted(chunks, key=lambda c: (c.start, c.end))
+    cursor = 0
+    pieces: list[str] = []
+    for chunk in ordered_chunks:
+        if chunk.start > cursor:
+            raise AssertionError(f"Bị mất văn bản trong quá trình chunking: cursor={cursor}, chunk_start={chunk.start}")
+        if chunk.start <= cursor:
+            continue  # Skip overlapping chunks
+        pieces.append(source[cursor:chunk.end])
+        cursor = chunk.end
+    if cursor < len(source):
+        raise AssertionError(f"Bị mất phần cuối văn bản trong quá trình chunking: cursor={cursor}, source_length={len(source)}")
+    return "".join(pieces)
 
 
 # Validation function to ensure that the chunks are consistent with the source text and token counts
@@ -226,26 +314,20 @@ def validate_chunks(source: str, chunks: list[Chunk], token_limit: int, allow_ov
         if chunk.text != source[chunk.start:chunk.end]:
             raise AssertionError(f"Chunk text không khớp với văn bản nguồn: chunk_id={chunk.chunk_id}, start={chunk.start}, end={chunk.end}")
         actual_token_count = counter.get_count(chunk.text)
-        if actual_token_count != chunk.token_count:
-            raise AssertionError(f"Token count không khớp: chunk_id={chunk.chunk_id}, expected={chunk.token_count}, actual={actual_token_count}")
         if actual_token_count > token_limit:
             raise AssertionError(f"Token count vượt quá giới hạn: chunk_id={chunk.chunk_id}, token_count={actual_token_count}, limit={token_limit}")
+        if chunk.token_count != actual_token_count:
+            raise AssertionError(f"Token count không khớp: chunk_id={chunk.chunk_id}, token_count={chunk.token_count}, actual_token_count={actual_token_count}")
         
     # check later:
     if ordered_chunks[0].start != 0 or ordered_chunks[-1].end != len(source):
         raise AssertionError(f"Chunk đầu tiên không bắt đầu từ 0 hoặc chunk cuối cùng không kết thúc tại vị trí cuối cùng: start={ordered_chunks[0].start}, end={ordered_chunks[-1].end}")
     for previous, current in zip(ordered_chunks, ordered_chunks[1:]):
-        if not allow_overlap and previous.end > current.start:
-            raise AssertionError(f"Chunks chồng lấn không được phép: previous_end={previous.end}, current_start={current.start}")
-        elif previous.end < current.start:
-            raise AssertionError(f"Chunks không liên tiếp: previous_end={previous.end}, current_start={current.start}")
-        elif previous.end == current.start and previous.end != len(source) and current.start != 0:
-            raise AssertionError(f"Chunks không liên tiếp: previous_end={previous.end}, current_start={current.start}")
-        elif previous.end > current.start and not allow_overlap:
-            raise AssertionError(f"Chunks chồng lấn không được phép: previous_end={previous.end}, current_start={current.start}")
-        elif previous.end > current.start and allow_overlap:
-            # NOTE: If overlap is allowed, ensure that the overlap does not exceed the token limit
-            overlap_text = source[current.start:previous.end]
-            overlap_token_count = counter.get_count(overlap_text)
-            if overlap_token_count > token_limit:
-                raise AssertionError(f"Overlap vượt quá giới hạn token: previous_end={previous.end}, current_start={current.start}, overlap_token_count={overlap_token_count}, limit={token_limit}")
+        if allow_overlap:
+            if current.start > previous.end:
+                raise AssertionError(f"Có khoảng trống giữa các chunk: previous_end={previous.end}, current_start={current.start}")
+        elif current.start != previous.end:
+            raise AssertionError(f"Chunk không overlap phải nối tiếp nhau, không được phép có khoảng hở hoặc chồng lấn: previous_end={previous.end}, current_start={current.start}")
+        
+    if reconstruct_from_chunks(source, ordered_chunks) != source:
+        raise AssertionError("Ghép chunk (reconstruct_from_chunks) không khớp với văn bản nguồn")
