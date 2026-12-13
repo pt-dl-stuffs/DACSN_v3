@@ -186,40 +186,66 @@ def sentence_spans(source: str) -> list[tuple[int, int]]:
         spans.append((start, len(source)))
     return spans or [(0, len(source))]
 
-def _pack_atomic_spans(source: str, atomic_spans: list[tuple[int, int]], token_limit: int, counter: TokenCounter) -> list[Chunk]:
-    # NOTE: Pack atomic spans into chunks without exceeding the token limit
+def _pack_atomic_spans(source: str, atomic_spans: list[tuple[int, int]], token_limit: int, counter: TokenCounter, method: str) -> list[Chunk]:
+    
+    if not atomic_spans:
+        return []
     chunks: list[Chunk] = []
-    current_start = None
-    current_end = None
-    current_token_count = 0
-    index = 0
+    current_start, current_end = atomic_spans[0]
+    index = 1
     
-    for span_start, span_end in atomic_spans:
-        span_text = source[span_start:span_end]
-        span_token_count = counter.get_count(span_text)
-        
-        if current_start is None:
-            # Start a new chunk
-            current_start = span_start
+    for span_start, span_end in atomic_spans[1:]:
+        if span_start < current_end:
+            raise AssertionError(f"Các đoạn nguyên tử không liên tiếp; có thể bị mất văn bản \nAtomic spans overlap: current_end={current_end}, next_start={span_start}")
+        if counter.get_count(source[current_start:span_end]) <= token_limit:
             current_end = span_end
-            current_token_count = span_token_count
         else:
-            if current_token_count + span_token_count <= token_limit:
-                # Extend the current chunk
-                current_end = span_end
-                current_token_count += span_token_count
-            else:
-                # Finalize the current chunk and start a new one
-                chunks.append(_new_chunk(source, current_start, current_end, "sentence_packing", counter, index))
-                index += 1
-                current_start = span_start
-                current_end = span_end
-                current_token_count = span_token_count
-    
-    # Finalize the last chunk if it exists
-    if current_start is not None:
-        chunks.append(_new_chunk(source, current_start, current_end, "sentence_packing", counter, index))
-    
+            chunks.append(_new_chunk(source, current_start, current_end, method, counter, index))
+            index += 1
+            current_start, current_end = span_start, span_end
+    chunks.append(_new_chunk(source, current_start, current_end, method, counter, index))
     validate_chunks(source, chunks, token_limit, allow_overlap=False, counter=counter)
     return chunks
+
+
+
+
+
+# Validation function to ensure that the chunks are consistent with the source text and token counts
+def validate_chunks(source: str, chunks: list[Chunk], token_limit: int, allow_overlap: bool, counter: TokenCounter) -> None:
+    # NOTE: Check offsets, source text, and token counts,...
+    if not source:
+        if chunks:
+            raise AssertionError("Văn bản rỗng nhưng lại có chunk(s) được tạo ra")
+        return
+    if not chunks:
+        raise AssertionError("Không có chunk nào được tạo ra từ văn bản không rỗng")
     
+    ordered_chunks = sorted(chunks, key=lambda c: (c.start, c.end))
+    for chunk in ordered_chunks:
+        if chunk.text != source[chunk.start:chunk.end]:
+            raise AssertionError(f"Chunk text không khớp với văn bản nguồn: chunk_id={chunk.chunk_id}, start={chunk.start}, end={chunk.end}")
+        actual_token_count = counter.get_count(chunk.text)
+        if actual_token_count != chunk.token_count:
+            raise AssertionError(f"Token count không khớp: chunk_id={chunk.chunk_id}, expected={chunk.token_count}, actual={actual_token_count}")
+        if actual_token_count > token_limit:
+            raise AssertionError(f"Token count vượt quá giới hạn: chunk_id={chunk.chunk_id}, token_count={actual_token_count}, limit={token_limit}")
+        
+    # check later:
+    if ordered_chunks[0].start != 0 or ordered_chunks[-1].end != len(source):
+        raise AssertionError(f"Chunk đầu tiên không bắt đầu từ 0 hoặc chunk cuối cùng không kết thúc tại vị trí cuối cùng: start={ordered_chunks[0].start}, end={ordered_chunks[-1].end}")
+    for previous, current in zip(ordered_chunks, ordered_chunks[1:]):
+        if not allow_overlap and previous.end > current.start:
+            raise AssertionError(f"Chunks chồng lấn không được phép: previous_end={previous.end}, current_start={current.start}")
+        elif previous.end < current.start:
+            raise AssertionError(f"Chunks không liên tiếp: previous_end={previous.end}, current_start={current.start}")
+        elif previous.end == current.start and previous.end != len(source) and current.start != 0:
+            raise AssertionError(f"Chunks không liên tiếp: previous_end={previous.end}, current_start={current.start}")
+        elif previous.end > current.start and not allow_overlap:
+            raise AssertionError(f"Chunks chồng lấn không được phép: previous_end={previous.end}, current_start={current.start}")
+        elif previous.end > current.start and allow_overlap:
+            # NOTE: If overlap is allowed, ensure that the overlap does not exceed the token limit
+            overlap_text = source[current.start:previous.end]
+            overlap_token_count = counter.get_count(overlap_text)
+            if overlap_token_count > token_limit:
+                raise AssertionError(f"Overlap vượt quá giới hạn token: previous_end={previous.end}, current_start={current.start}, overlap_token_count={overlap_token_count}, limit={token_limit}")
