@@ -1,6 +1,7 @@
 
 
 from dataclasses import dataclass
+import re
 
 
 class TokenCounter:
@@ -169,4 +170,18 @@ def fixed_size_chunking(source: str, token_limit: int, overlap: int, counter: To
     validate_chunks(source, chunks, token_limit, allow_overlap=True, counter=counter)
     return chunks
 
-## continue later..
+def sentence_spans(source: str) -> list[tuple[int, int]]:
+    # NOTE: Split a string into sentence spans using regex
+    # NOTE: Regex (Regular Expression) is a sequence of characters that defines a search pattern, often used for string matching and manipulation.
+    #       In this case, it is used to identify sentence boundaries based on punctuation marks like periods, exclamation points, and question marks followed by whitespace.
+    if not source:
+        return []
+    boundaries = [match.end() for match in SENTENCE_BOUNDARY_RE.finditer(source)]
+    spans = list[tuple[int, int]] = []
+    start = 0
+    for boundary in boundaries:
+        spans.append((start, boundary))
+        start = boundary
+    if start < len(source):
+        spans.append((start, len(source)))
+    return spans or [(0, len(source))]
