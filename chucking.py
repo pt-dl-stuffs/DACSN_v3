@@ -1,31 +1,40 @@
 
 
-from collections.abc import Sequence
+from typing import Sequence
 from dataclasses import dataclass
 import re
 
 
+
+TOKEN_RE = re.compile(r"\w+|[^\w\s]", flags=re.UNICODE)
+SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?。！？])\s+")
+
+# NOTE: you need to install tiktoken! Just ask the coder how if u want the codes to properly running on ur pc
 class TokenCounter:
-    def __init__(self, prefer_tiktoken: bool = True):
+    # __init__ method initializes the TokenCounter class, which counts the number of tokens in a string using either the tiktoken library or a regex fallback.
+    def __init__(self, prefer_tiktoken: bool = True): # this is a class that counts the number of tokens in a string, using either the tiktoken library or a regex fallback
         self.encoding = None
         self.backend = "regex_fallback"
         if prefer_tiktoken:
             try:
                 import tiktoken
                 
-                self.encoding = tiktoken.get_encoding("cl100k_base")
+                self.encoding = tiktoken.get_encoding("cl100k_base") 
                 self.backend = "tiktoken:cl100k_base"
+                # cl100k_base is the encoding used by OpenAI's GPT-4 and GPT-3.5 models, which is based on the Byte Pair Encoding (BPE) algorithm. 
+                # It is designed to efficiently tokenize text into subword units, allowing for better handling of rare words and out-of-vocabulary terms.
             except ImportError:
                 pass
 
-    def get_count(self, text: str) -> int:
+
+    def get_count(self, text: str) -> int: # this is the number of tokens in the text
         if not text:
             return 0
         if self.encoding is not None:
             return len(self.encoding.encode(text, disallowed_special=()))
         return sum(1 for _ in TOKEN_RE.finditer(text))
 
-    def token_boundaries(self, text: str) -> list[tuple[int, int]]:
+    def token_boundaries(self, text: str) -> list[tuple[int, int]]: # this is a list of (token_count, char_offset) tuples
         if not text:
             return [(0, 0)]
         
@@ -38,7 +47,7 @@ class TokenCounter:
                 boundaries[-1] = (len(matches), len(text))
             return boundaries
         
-        token_ids = self.encoding.encode(text, disallowed_special=())
+        token_ids = self.encoding.encode(text, disallowed_special=()) # tokenize the text into a list of token IDs using the encoding
         char_to_byte: dict[int, int] = {0: 0}
         byte_pos = 0
         for char_index, char in enumerate(text, start=1):
@@ -64,6 +73,7 @@ class TokenCounter:
     
     def largest_prefix_end(self, text: str, token_limit: int) -> str:
         # -> largest_prefix_ending_within_token_limit
+        # NOTE: Find the largest prefix of `text` that fits within `token_limit` tokens, returning the character index of the end of that prefix
         if not text or token_limit <= 0:
             return 0
         
@@ -84,13 +94,16 @@ class TokenCounter:
 
 @dataclass(forzen=True)
 class Chunk:
-    text: str
-    token_count: int
-    chunk_id: str
-    method: str
-    start: int  # Dùng inclusive(-> Có bao gồm vị trí đó) for start
-    end: int    # và exclusive( -> Không bao gồm vị trí đó) for end
+    text: str           # The text content of the chunk
+    token_count: int    # The number of tokens in the chunk
+    chunk_id: str       # A unique identifier for the chunk, typically including the method and index
+    method: str         # The method used to create the chunk (e.g., "fixed_size", "sentence", "recursive")
+    start: int          # The starting index of the chunk in the source text (inclusive)
+    end: int            # The ending index of the chunk in the source text (exclusive)
 
+
+# NOTE: _new_chunk is a helper function to create a Chunk object from a source text and specified start and end indices,
+# along with the method used for chunking, a TokenCounter instance, and an index for unique identification.
 def _new_chunk(source_text: str, start: int, end: int, method: str, counter: TokenCounter, index: int) -> Chunk:
     if not (0 <= start < end <= len(source_text)):
         raise ValueError(f"Khoảng chunk không hợp lệ: start={start}, end={end}")
@@ -103,7 +116,8 @@ def _new_chunk(source_text: str, start: int, end: int, method: str, counter: Tok
         start=start,
         end=end
     )
-    
+
+
 def split_range(source: str,start: int, end: int, token_limit: int, counter: TokenCounter = None) -> list[tuple[int, int]]:
     # -> split_range_to_fit
     # NOTE: Split a range [start, end) into chunks of size `size` with optional `overlap`.
@@ -120,8 +134,9 @@ def split_range(source: str,start: int, end: int, token_limit: int, counter: Tok
         position = next_position
     return ranges
 
+
 def fixed_size_chunking(source: str, token_limit: int, overlap: int, counter: TokenCounter) -> list[Chunk]:
-    # -> fixed_size_chunking_with_overlap
+    # -> "fixed_size_chunking_with_overlap"
     # NOTE: Split a string into chunks of size `size` with optional `overlap`.
     # returns a list of Chunk objects
     if token_limit <= 0:
@@ -171,6 +186,7 @@ def fixed_size_chunking(source: str, token_limit: int, overlap: int, counter: To
     validate_chunks(source, chunks, token_limit, allow_overlap=True, counter=counter)
     return chunks
 
+
 def sentence_spans(source: str) -> list[tuple[int, int]]:
     # NOTE: Split a string into sentence spans using regex
     # NOTE: Regex (Regular Expression) is a sequence of characters that defines a search pattern, often used for string matching and manipulation.
@@ -186,6 +202,7 @@ def sentence_spans(source: str) -> list[tuple[int, int]]:
     if start < len(source):
         spans.append((start, len(source)))
     return spans or [(0, len(source))]
+
 
 def _pack_atomic_spans(source: str, atomic_spans: list[tuple[int, int]], token_limit: int, counter: TokenCounter, method: str) -> list[Chunk]:
     # NOTE: Greedily merge adjacent spans without crossing max_tokens
@@ -208,6 +225,7 @@ def _pack_atomic_spans(source: str, atomic_spans: list[tuple[int, int]], token_l
     validate_chunks(source, chunks, token_limit, allow_overlap=False, counter=counter)
     return chunks
 
+
 def sentence_chunking(source: str, token_limit: int, counter: TokenCounter) -> list[Chunk]:
     # NOTE: Keep sentence boundaries when possible, but split sentences if they exceed the token limit
     if token_limit <= 0:
@@ -216,6 +234,7 @@ def sentence_chunking(source: str, token_limit: int, counter: TokenCounter) -> l
         return []
     
     atomic: list[tuple[int, int]] = []
+    # ->atomic spans are the smallest units that can be combined into chunks without exceeding the token limit
     for start, end in sentence_spans(source):
         if counter.get_count(source[start:end]) <= token_limit:
             atomic.append((start, end))
