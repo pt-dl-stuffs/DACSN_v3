@@ -185,3 +185,41 @@ def sentence_spans(source: str) -> list[tuple[int, int]]:
     if start < len(source):
         spans.append((start, len(source)))
     return spans or [(0, len(source))]
+
+def _pack_atomic_spans(source: str, atomic_spans: list[tuple[int, int]], token_limit: int, counter: TokenCounter) -> list[Chunk]:
+    # NOTE: Pack atomic spans into chunks without exceeding the token limit
+    chunks: list[Chunk] = []
+    current_start = None
+    current_end = None
+    current_token_count = 0
+    index = 0
+    
+    for span_start, span_end in atomic_spans:
+        span_text = source[span_start:span_end]
+        span_token_count = counter.get_count(span_text)
+        
+        if current_start is None:
+            # Start a new chunk
+            current_start = span_start
+            current_end = span_end
+            current_token_count = span_token_count
+        else:
+            if current_token_count + span_token_count <= token_limit:
+                # Extend the current chunk
+                current_end = span_end
+                current_token_count += span_token_count
+            else:
+                # Finalize the current chunk and start a new one
+                chunks.append(_new_chunk(source, current_start, current_end, "sentence_packing", counter, index))
+                index += 1
+                current_start = span_start
+                current_end = span_end
+                current_token_count = span_token_count
+    
+    # Finalize the last chunk if it exists
+    if current_start is not None:
+        chunks.append(_new_chunk(source, current_start, current_end, "sentence_packing", counter, index))
+    
+    validate_chunks(source, chunks, token_limit, allow_overlap=False, counter=counter)
+    return chunks
+    
